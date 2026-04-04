@@ -6,6 +6,7 @@ import { ScanTab } from './components/scan/ScanTab'
 import { IdCardTab } from './components/idcard/IdCardTab'
 import { PdfToolsTab } from './components/pdf/PdfToolsTab'
 import { HistoryTab } from './components/history/HistoryTab'
+import { InstallPrompt } from './components/shared/InstallPrompt'
 import type { TabId } from './lib/types'
 
 export default function App() {
@@ -33,6 +34,7 @@ export default function App() {
       <Layout activeTab={activeTab} onTabChange={setActiveTab}>
         {renderTab()}
       </Layout>
+      <InstallPrompt />
     </>
   )
 }

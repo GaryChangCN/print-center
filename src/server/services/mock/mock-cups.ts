@@ -11,6 +11,8 @@ export function mockSubmitPrint(
     orientation?: string
     pageRange?: string
     duplex?: string
+    colorMode?: string
+    pageFilter?: string
   }
 ) {
   const db = getDb()

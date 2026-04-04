@@ -1,16 +1,54 @@
+import { FileText } from 'lucide-react'
 import type { PrintOptions as PrintOptionsType } from '../../lib/types'
-import { PAPER_SIZES, ORIENTATIONS, DUPLEX_OPTIONS, NUP_OPTIONS } from '../../lib/constants'
+import {
+  PAPER_SIZES,
+  ORIENTATIONS,
+  DUPLEX_OPTIONS,
+  NUP_OPTIONS,
+  PRINT_COLOR_MODES,
+  PAGE_FILTER_OPTIONS,
+} from '../../lib/constants'
 
 export function PrintOptions({
   options,
   onChange,
+  totalPages,
 }: {
   options: PrintOptionsType
   onChange: (opts: PrintOptionsType) => void
+  totalPages?: number
 }) {
   const update = <K extends keyof PrintOptionsType>(key: K, value: PrintOptionsType[K]) => {
     onChange({ ...options, [key]: value })
   }
+
+  // 用纸预估
+  const estimateSheets = () => {
+    if (!totalPages || totalPages === 0) return null
+
+    // 页码筛选后的页数
+    let pages = totalPages
+    if (options.pageRange) {
+      pages = parsePageRange(options.pageRange, totalPages)
+    }
+    if (options.pageFilter === 'odd') {
+      pages = Math.ceil(pages / 2)
+    } else if (options.pageFilter === 'even') {
+      pages = Math.floor(pages / 2)
+    }
+
+    // N-up 合并
+    const sheetsPerCopy = Math.ceil(pages / options.nup)
+
+    // 双面
+    const physicalSheets = options.duplex !== 'off'
+      ? Math.ceil(sheetsPerCopy / 2)
+      : sheetsPerCopy
+
+    return physicalSheets * options.copies
+  }
+
+  const sheets = estimateSheets()
 
   return (
     <div className="card space-y-4">
@@ -77,6 +115,22 @@ export function PrintOptions({
         </div>
       </div>
 
+      {/* 彩色/黑白 */}
+      <div>
+        <label className="label">色彩</label>
+        <div className="flex gap-2">
+          {PRINT_COLOR_MODES.map((m) => (
+            <button
+              key={m.value}
+              className={`btn flex-1 ${options.colorMode === m.value ? 'bg-accent text-white' : 'bg-paper-100 text-ink-600'}`}
+              onClick={() => update('colorMode', m.value as PrintOptionsType['colorMode'])}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* 合并打印 */}
       <div>
         <label className="label">合并打印</label>
@@ -104,6 +158,22 @@ export function PrintOptions({
         />
       </div>
 
+      {/* 奇偶页 */}
+      <div>
+        <label className="label">页面筛选</label>
+        <div className="flex gap-2">
+          {PAGE_FILTER_OPTIONS.map((f) => (
+            <button
+              key={f.value}
+              className={`btn flex-1 text-sm ${options.pageFilter === f.value ? 'bg-accent text-white' : 'bg-paper-100 text-ink-600'}`}
+              onClick={() => update('pageFilter', f.value as PrintOptionsType['pageFilter'])}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* 双面打印 */}
       <div>
         <label className="label">单/双面</label>
@@ -123,6 +193,37 @@ export function PrintOptions({
         )}
       </div>
       </div>
+
+      {/* 用纸预估 */}
+      {sheets !== null && sheets > 0 && (
+        <div className="flex items-center gap-2 px-3 py-2 bg-blue-50 dark:bg-blue-950/30 rounded-lg text-sm text-blue-700 dark:text-blue-300">
+          <FileText className="w-4 h-4 shrink-0" />
+          <span>
+            预计用纸 <strong>{sheets}</strong> 张
+            {options.copies > 1 && <span className="text-blue-500">（{options.copies} 份 × {Math.ceil(sheets / options.copies)} 张）</span>}
+          </span>
+        </div>
+      )}
     </div>
   )
+}
+
+/** 解析页码范围字符串，返回实际页数 */
+function parsePageRange(range: string, total: number): number {
+  const pages = new Set<number>()
+  const parts = range.split(',').map((s) => s.trim()).filter(Boolean)
+
+  for (const part of parts) {
+    const match = part.match(/^(\d+)\s*-\s*(\d+)$/)
+    if (match) {
+      const start = Math.max(1, parseInt(match[1], 10))
+      const end = Math.min(total, parseInt(match[2], 10))
+      for (let i = start; i <= end; i++) pages.add(i)
+    } else {
+      const n = parseInt(part, 10)
+      if (n >= 1 && n <= total) pages.add(n)
+    }
+  }
+
+  return pages.size || total
 }

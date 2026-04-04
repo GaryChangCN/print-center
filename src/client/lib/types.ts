@@ -6,6 +6,9 @@ export interface PrintOptions {
   pageRange: string // '' = all, '1-3,5' = specific
   duplex: 'off' | 'long-edge' | 'short-edge'
   nup: 1 | 2 | 4
+  colorMode: 'color' | 'grayscale'
+  pageFilter: 'all' | 'odd' | 'even'
+  scaling: 'fit' | 'actual' | number // 'fit' = 适合纸张, 'actual' = 实际大小, number = 自定义百分比
 }
 
 export interface PrintJob {

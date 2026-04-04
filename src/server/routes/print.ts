@@ -11,7 +11,7 @@ const app = new Hono()
 // POST /api/print/submit — 提交打印任务
 app.post('/submit', async (c) => {
   const body = await c.req.json()
-  const { fileId, copies, paperSize, orientation, pageRange, duplex, nup } = body
+  const { fileId, copies, paperSize, orientation, pageRange, duplex, nup, colorMode, pageFilter } = body
 
   if (!fileId) return c.json({ error: '请先上传文件' }, 400)
   const fileInfo = getFileInfo(fileId)
@@ -39,11 +39,11 @@ app.post('/submit', async (c) => {
   }
 
   if (config.mockMode) {
-    return c.json(mockSubmitPrint(actualFileId, { copies, paperSize, orientation, pageRange, duplex }))
+    return c.json(mockSubmitPrint(actualFileId, { copies, paperSize, orientation, pageRange, duplex, colorMode, pageFilter }))
   }
 
   try {
-    const result = await submitPrintJob(actualFileId, { copies, paperSize, orientation, pageRange, duplex, nup, mimeType: overrideMimeType })
+    const result = await submitPrintJob(actualFileId, { copies, paperSize, orientation, pageRange, duplex, nup, colorMode, pageFilter, mimeType: overrideMimeType })
     return c.json(result)
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : '打印失败' }, 500)
@@ -89,6 +89,8 @@ app.post('/upload', async (c) => {
   const pageRange = (body['pageRange'] as string) || ''
   const duplex = (body['duplex'] as string) || 'off'
   const nup = Number(body['nup']) || 1
+  const colorMode = (body['colorMode'] as string) || 'color'
+  const pageFilter = (body['pageFilter'] as string) || 'all'
 
   // 如果是 Office 文档，先转换为 PDF
   let actualStored = stored
@@ -109,12 +111,12 @@ app.post('/upload', async (c) => {
   }
 
   if (config.mockMode) {
-    const result = mockSubmitPrint(actualStored.id, { copies, paperSize, orientation, pageRange, duplex })
+    const result = mockSubmitPrint(actualStored.id, { copies, paperSize, orientation, pageRange, duplex, colorMode, pageFilter })
     return c.json({ ...result, fileId: actualStored.id, fileName: actualStored.originalName })
   }
 
   try {
-    const result = await submitPrintJob(actualStored.id, { copies, paperSize, orientation, pageRange, duplex, nup, mimeType: overrideMimeType })
+    const result = await submitPrintJob(actualStored.id, { copies, paperSize, orientation, pageRange, duplex, nup, colorMode, pageFilter, mimeType: overrideMimeType })
     return c.json({ ...result, fileId: actualStored.id, fileName: actualStored.originalName })
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : '打印失败' }, 500)

@@ -1,6 +1,7 @@
-import { useState } from 'react'
-import { Printer, Send } from 'lucide-react'
+import { useState, useEffect } from 'react'
+import { Printer, Send, ChevronLeft, ChevronRight } from 'lucide-react'
 import toast from 'react-hot-toast'
+import * as pdfjsLib from 'pdfjs-dist'
 import { FileDropzone } from './FileDropzone'
 import { PrintOptions } from './PrintOptions'
 import { PrinterStatus } from './PrinterStatus'
@@ -8,6 +9,7 @@ import { StatusBadge } from '../shared/StatusBadge'
 import type { PrintOptions as PrintOptionsType } from '../../lib/types'
 import { uploadFile, submitPrint, getPrintStatus } from '../../lib/api'
 import { PdfPreview } from '../shared/PdfPreview'
+import { ImagePreview } from '../shared/ImagePreview'
 
 interface FileJobStatus {
   fileName: string
@@ -18,6 +20,8 @@ interface FileJobStatus {
 
 export function PrintTab() {
   const [files, setFiles] = useState<File[]>([])
+  const [previewIndex, setPreviewIndex] = useState(0)
+  const [totalPages, setTotalPages] = useState(0)
   const [options, setOptions] = useState<PrintOptionsType>({
     copies: 1,
     paperSize: 'A4',
@@ -25,9 +29,55 @@ export function PrintTab() {
     pageRange: '',
     duplex: 'off',
     nup: 1,
+    colorMode: 'color',
+    pageFilter: 'all',
+    scaling: 'fit',
   })
   const [loading, setLoading] = useState(false)
   const [fileStatuses, setFileStatuses] = useState<FileJobStatus[]>([])
+
+  // 计算所有文件的总页数（用于用纸预估）
+  useEffect(() => {
+    let cancelled = false
+    let total = 0
+
+    const countPages = async () => {
+      for (const file of files) {
+        if (file.type === 'application/pdf') {
+          try {
+            const url = URL.createObjectURL(file)
+            const doc = await pdfjsLib.getDocument(url).promise
+            total += doc.numPages
+            doc.destroy()
+            URL.revokeObjectURL(url)
+          } catch {
+            total += 1
+          }
+        } else if (file.type.startsWith('image/')) {
+          total += 1
+        } else {
+          // Office 文件按 1 页估算
+          total += 1
+        }
+      }
+      if (!cancelled) setTotalPages(total)
+    }
+
+    if (files.length > 0) {
+      countPages()
+    } else {
+      setTotalPages(0)
+    }
+
+    return () => { cancelled = true }
+  }, [files])
+
+  // 切换文件时修正索引
+  useEffect(() => {
+    if (previewIndex >= files.length) {
+      setPreviewIndex(Math.max(0, files.length - 1))
+    }
+  }, [files.length, previewIndex])
 
   const overallStage = () => {
     if (fileStatuses.length === 0) return ''
@@ -56,7 +106,6 @@ export function PrintTab() {
       return
     }
 
-    // 请求通知权限
     await requestNotificationPermission()
 
     setLoading(true)
@@ -75,6 +124,8 @@ export function PrintTab() {
       pageRange: options.pageRange || undefined,
       duplex: options.duplex,
       nup: options.nup,
+      colorMode: options.colorMode,
+      pageFilter: options.pageFilter,
     }
 
     let completedCount = 0
@@ -85,7 +136,6 @@ export function PrintTab() {
       const file = files[i]
 
       try {
-        // 上传阶段
         statuses[i] = { ...statuses[i], stage: 'uploading' }
         setFileStatuses([...statuses])
 
@@ -94,7 +144,6 @@ export function PrintTab() {
           setFileStatuses([...statuses])
         })
 
-        // 提交打印阶段
         statuses[i] = { ...statuses[i], stage: 'submitting', uploadProgress: 100 }
         setFileStatuses([...statuses])
 
@@ -103,7 +152,6 @@ export function PrintTab() {
         statuses[i] = { ...statuses[i], stage: 'printing', printStatus: 'queued' }
         setFileStatuses([...statuses])
 
-        // 轮询该任务状态
         await new Promise<void>((resolve) => {
           const poll = setInterval(async () => {
             try {
@@ -141,7 +189,6 @@ export function PrintTab() {
       }
     }
 
-    // 所有任务完成
     setLoading(false)
     if (failedCount === 0) {
       toast.success(`全部 ${totalFiles} 个文件打印完成`)
@@ -159,7 +206,6 @@ export function PrintTab() {
     if (fileStatuses.length === 0) return null
     const total = fileStatuses.length
     const done = fileStatuses.filter((s) => s.stage === 'completed' || s.stage === 'failed').length
-    // Include upload progress for current file
     const uploadingIdx = fileStatuses.findIndex((s) => s.stage === 'uploading')
     const partialProgress = uploadingIdx >= 0 ? fileStatuses[uploadingIdx].uploadProgress / 100 : 0
     return Math.round(((done + partialProgress) / total) * 100)
@@ -168,8 +214,10 @@ export function PrintTab() {
   const currentStage = overallStage()
   const progress = overallProgress()
 
-  // 只预览第一个文件
-  const previewFile = files.length === 1 ? files[0] : null
+  const previewFile = files.length > 0 ? files[previewIndex] : null
+  const canPreview = previewFile && (
+    previewFile.type === 'application/pdf' || previewFile.type.startsWith('image/')
+  )
 
   return (
     <div className="space-y-4">
@@ -188,21 +236,46 @@ export function PrintTab() {
           <div className="space-y-4">
             <FileDropzone files={files} onFiles={setFiles} />
 
-            {previewFile?.type === 'application/pdf' && <PdfPreview file={previewFile} />}
+            {/* 多文件切换 */}
+            {files.length > 1 && (
+              <div className="flex items-center justify-center gap-3 text-sm">
+                <button
+                  className="p-1 rounded hover:bg-paper-200 disabled:opacity-30"
+                  onClick={() => setPreviewIndex((i) => Math.max(0, i - 1))}
+                  disabled={previewIndex <= 0}
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <span className="text-ink-600">
+                  预览文件 {previewIndex + 1} / {files.length}
+                </span>
+                <button
+                  className="p-1 rounded hover:bg-paper-200 disabled:opacity-30"
+                  onClick={() => setPreviewIndex((i) => Math.min(files.length - 1, i + 1))}
+                  disabled={previewIndex >= files.length - 1}
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
+            {/* 预览区域 */}
+            {previewFile?.type === 'application/pdf' && (
+              <PdfPreview file={previewFile} options={options} />
+            )}
             {previewFile?.type.startsWith('image/') && (
-              <div className="card overflow-auto max-h-[60vh] bg-paper-100 rounded-lg flex justify-center p-2">
-                <img
-                  src={URL.createObjectURL(previewFile)}
-                  alt="预览"
-                  className="max-w-full shadow-sm"
-                />
+              <ImagePreview file={previewFile} options={options} />
+            )}
+            {previewFile && !canPreview && (
+              <div className="card text-center py-8 text-ink-400 text-sm">
+                此文件类型暂不支持预览（将在服务端转换为 PDF 后打印）
               </div>
             )}
           </div>
 
           {/* 右栏：打印选项 + 按钮 */}
           <div className="space-y-4 mt-4 lg:mt-0">
-            <PrintOptions options={options} onChange={setOptions} />
+            <PrintOptions options={options} onChange={setOptions} totalPages={totalPages} />
 
             <button
               className="btn-primary w-full"

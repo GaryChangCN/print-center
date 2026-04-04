@@ -15,6 +15,8 @@ export interface PrintJobOptions {
   duplex?: string
   nup?: number
   mimeType?: string
+  colorMode?: string  // 'color' | 'grayscale'
+  pageFilter?: string // 'all' | 'odd' | 'even'
 }
 
 /** 通过 IPP 协议向远程 CUPS 提交打印任务 */
@@ -176,6 +178,16 @@ function buildPrintJobRequest(
   if (nup > 1) {
     writeAttribute(parts, VALUE_INTEGER, 'number-up', intVal(nup))
   }
+
+  // 彩色/灰度
+  if (options.colorMode === 'grayscale') {
+    writeAttribute(parts, VALUE_KEYWORD, 'print-color-mode', strVal('monochrome'))
+  } else {
+    writeAttribute(parts, VALUE_KEYWORD, 'print-color-mode', strVal('color'))
+  }
+
+  // 奇偶页筛选 (page-ranges 由服务端过滤，IPP 不直接支持 odd/even)
+  // pageFilter 在 print route 层处理，这里不需要额外 IPP 属性
 
   // 结束标记
   parts.push(Buffer.from([TAG_END]))

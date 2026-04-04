@@ -41,6 +41,30 @@ export const DUPLEX_OPTIONS = [
   { value: 'short-edge', label: '双面 (短边翻转)' },
 ] as const
 
+export const PRINT_COLOR_MODES = [
+  { value: 'color', label: '彩色' },
+  { value: 'grayscale', label: '黑白' },
+] as const
+
+export const PAGE_FILTER_OPTIONS = [
+  { value: 'all', label: '全部' },
+  { value: 'odd', label: '仅奇数页' },
+  { value: 'even', label: '仅偶数页' },
+] as const
+
+export const SCALING_OPTIONS = [
+  { value: 'fit', label: '适合纸张' },
+  { value: 'actual', label: '实际大小' },
+] as const
+
+// 纸张物理尺寸 (mm)
+export const PAPER_DIMENSIONS: Record<string, { width: number; height: number }> = {
+  A4: { width: 210, height: 297 },
+  A5: { width: 148, height: 210 },
+  B5: { width: 176, height: 250 },
+  Letter: { width: 216, height: 279 },
+}
+
 export const TABS: { id: TabId; label: string; icon: string }[] = [
   { id: 'print', label: '打印', icon: 'Printer' },
   { id: 'scan', label: '扫描', icon: 'ScanLine' },
