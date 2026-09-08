@@ -53,7 +53,7 @@ async function detectDevice(): Promise<string | null> {
 
 /** 执行一次扫描，返回图片 Buffer（自动获取/释放设备锁） */
 export async function scanOnce(options: ScanOptions = {}): Promise<Buffer> {
-  await acquireUSBLock('scan')
+  const usbLock = await acquireUSBLock('scan')
 
   const dpi = options.dpi ?? 300
   const mode = options.colorMode === 'color' ? 'Color' : 'Gray'
@@ -89,7 +89,7 @@ export async function scanOnce(options: ScanOptions = {}): Promise<Buffer> {
     if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile)
     throw err
   } finally {
-    releaseUSBLock()
+    releaseUSBLock(usbLock)
   }
 }
 

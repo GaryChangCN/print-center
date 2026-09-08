@@ -55,9 +55,11 @@ async function submitViaIPP(
   options: PrintJobOptions,
   db: ReturnType<typeof getDb>
 ) {
+  let usbLock: Awaited<ReturnType<typeof acquireUSBLock>> | null = null
+
   try {
     // 获取 USB 设备锁，防止与扫描冲突
-    await acquireUSBLock('print')
+    usbLock = await acquireUSBLock('print')
 
     db.prepare(
       `UPDATE print_jobs SET status = 'printing', updated_at = datetime('now') WHERE id = ?`
@@ -84,7 +86,7 @@ async function submitViaIPP(
       `UPDATE print_jobs SET status = 'failed', error_message = ?, updated_at = datetime('now') WHERE id = ?`
     ).run(msg, jobId)
   } finally {
-    releaseUSBLock()
+    if (usbLock) releaseUSBLock(usbLock)
   }
 }
 
