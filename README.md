@@ -2,7 +2,7 @@
 
 个人打印中心 —— 基于 NAS 的打印机 & 扫描仪 Web 管理工作台。
 
-通过 USB 将多功能一体机连接到 NAS，在局域网内任何设备（Windows / macOS / Android / iOS）的浏览器上即可完成打印、扫描、证件扫描、PDF 处理等操作。内置 CUPS 打印服务和 SANE 扫描服务，同时支持 AirPrint / IPP 协议 —— macOS 和 iOS 可直接添加为系统打印机，Windows、Android 可通过 IPP 添加网络打印机。
+通过 USB 将多功能一体机连接到 NAS，在局域网内设备的浏览器上完成打印、扫描、证件扫描和 PDF 处理。原生系统打印需要两部分同时成立：**可达的 IPP 端口 + 正确的 mDNS/DNS-SD 广播**。本版保留 Web 容器桥接及 3100 端口，增加 LAN IPP 631 和独立发现服务，支持 AirPrint、Android/Mopria 及兼容 IPP 的鸿蒙客户端。手机系统/打印插件支持程度仍需实机验收，不能用网页可访问代替系统打印验证。
 
 支持 PWA，可添加到手机桌面当 App 使用。响应式设计，手机和电脑端均有良好体验。
 
@@ -138,41 +138,24 @@ IPP 报文结构:
 
 无需本地构建，直接使用预构建的 Docker 镜像。
 
-#### 1. 查找 USB 设备路径
+#### 1. 使用完整部署模板
 
-```bash
-lsusb | grep -i brother
-# → Bus 003 Device 002: ID 04f9:0360 Brother Industries, Ltd DCP-1618W
-```
+使用仓库的 [docker-compose.yml](docker-compose.yml)，不要继续使用只有 `3100:3000` 的旧模板。新版包含主服务与最小权限的 `discovery` 广播服务；主服务仍是bridge，仅discovery使用host网络。
 
-#### 2. 创建 docker-compose.yml
+复制 [.env.example](.env.example) 到本地 `.env`，填入 `NAS_LAN_IP`（NAS实际LAN IPv4）、`PRINT_DATA_DIR`、`CUPS_CONFIG_DIR`（沿用已有数据目录）。`MDNS_SERVICE_NAME`可设置手机列表中显示的独特名称，默认 `Print Center Printer`。
 
-```yaml
-services:
-  print-center:
-    image: ghcr.io/garychangcn/print-center:latest
-    container_name: print-center
-    restart: unless-stopped
-    ports:
-      - "3100:3000"
-    volumes:
-      - ./data:/app/data
-      - ./cups:/etc/cups
-    environment:
-      - CUPS_SERVER=http://localhost:631
-      - PRINTER_NAME=Brother_DCP-1618W
-    devices:
-      - /dev/bus/usb/003:/dev/bus/usb/003
-    privileged: true
-```
+- NAS:3100 → Web管理；NAS LAN IP:631 → IPP原生打印。
+- USB总线通过绑定和cgroup规则开放，无需默认privileged；仅受信任的单用户NAS使用。
+- 已有 `printers.conf`、PPD、默认选项不被覆盖，不要删除cups/data重建。
+- 同Wi-Fi、UDP5353多播、访客网络隔离和旧广播残留的说明见 [手机打印部署指南](docs/mobile-printing.md)。
 
-#### 3. 启动
+#### 2. 启动
 
 ```bash
 docker compose pull && docker compose up -d
 ```
 
-#### 4. 访问
+#### 3. 访问
 
 浏览器打开 `http://你的NAS地址:3100`
 

@@ -29,3 +29,9 @@ Thumbs.db
 .claude/
 
 deploy.sh
+private/
+cups/
+.env.*
+!.env.example
+__pycache__/
+*.pyc

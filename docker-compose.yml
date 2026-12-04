@@ -1,40 +1,71 @@
+name: print-center
 services:
   print-center:
-    image: ghcr.nju.edu.cn/garychangcn/print-center:latest
+    image: ${PRINT_CENTER_IMAGE:-ghcr.io/garychangcn/print-center:latest}
     container_name: print-center
     restart: unless-stopped
-
+    # Keep a bridge and explicit ports so the NAS console still sees Web:3100.
+    # Bind IPP to the concrete NAS LAN address, never a public interface.
     ports:
-      - "3100:3000"       # Web 管理界面
-
+      - '${WEB_BIND_IP:-0.0.0.0}:3100:3000'
+      - '${NAS_LAN_IP:?Set NAS_LAN_IP to the NAS LAN IPv4}:631:631'
     volumes:
-      - /volume1/docker/print-center/data:/app/data   # 持久化：数据库、上传文件、扫描文件
-      - /volume1/docker/print-center/cups:/etc/cups   # CUPS 配置（持久化，不随部署覆盖）
-
+      - '${PRINT_DATA_DIR:-./data}:/app/data'
+      - '${CUPS_CONFIG_DIR:-./cups}:/etc/cups'
+      - /dev/bus/usb:/dev/bus/usb
     environment:
-      - NODE_ENV=production
-      - PORT=3000
-      - DATA_DIR=/app/data
-      - CUPS_SERVER=http://localhost:631   # 容器内 CUPS，不用远程
-      - PRINTER_NAME=Brother_DCP-1618W
-      - MOCK_MODE=false
-      - HISTORY_RETENTION_DAYS=30
-      - MAX_FILE_SIZE=50
+      NODE_ENV: production
+      PORT: '3000'
+      DATA_DIR: /app/data
+      CUPS_SERVER: http://127.0.0.1:631
+      PRINTER_NAME: ${PRINTER_NAME:-Brother_DCP-1618W}
+      MOCK_MODE: 'false'
+      HISTORY_RETENTION_DAYS: '30'
+      MAX_FILE_SIZE: '50'
+    # USB hotplug, without granting all host devices / privileged mode.
+    device_cgroup_rules:
+      - 'c 189:* rwm'
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
 
-    # ── USB 设备透传（关键！只透传一次）──────────────────────
-    # Brother DCP-1618W 的 USB 总线路径，在 NAS 上用以下命令查找：
-    #   lsusb | grep -i brother
-    #   → Bus 003 Device 002: ID 04f9:0398 Brother Industries, Ltd DCP-1618W
-    # 对应路径就是 /dev/bus/usb/003/002
-    #
-    # 取消注释并按实际路径修改：
-    devices:
-      - /dev/bus/usb/003:/dev/bus/usb/003  # Brother DCP-1618W 所在 USB 总线
-
-    # 需要 privileged 才能访问 USB 和操作 CUPS
-    privileged: true
-
-    # 让容器可访问宿主机服务（如有需要）
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-
+  discovery:
+    image: ${PRINT_CENTER_IMAGE:-ghcr.io/garychangcn/print-center:latest}
+    restart: unless-stopped
+    # Only the DNS-SD announcer joins the host LAN multicast domain. It has no
+    # USB, Docker socket, host D-Bus, CUPS configuration or document mounts.
+    network_mode: host
+    user: '65534:65534'
+    command: [python3, /opt/print-center/discovery.py]
+    depends_on:
+      print-center:
+        condition: service_healthy
+    environment:
+      ADVERTISE_IP: ${NAS_LAN_IP:?Set NAS_LAN_IP to the NAS LAN IPv4}
+      CUPS_DISCOVERY_URL: 'http://${NAS_LAN_IP}:631'
+      PRINTER_NAME: ${PRINTER_NAME:-Brother_DCP-1618W}
+      MDNS_SERVICE_NAME: ${MDNS_SERVICE_NAME:-Print Center Printer}
+      PYTHONDONTWRITEBYTECODE: '1'
+    read_only: true
+    tmpfs:
+      - /run/print-center:mode=1777,size=1m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    healthcheck:
+      test: [CMD, python3, /opt/print-center/discovery.py, --check]
+      interval: 30s
+      timeout: 10s
+      start_period: 90s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'

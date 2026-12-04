@@ -25,6 +25,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     cups-bsd \
     cups-client \
     cups-filters \
+    cups-ipp-utils \
+    # Dedicated DNS-SD advertiser (no host D-Bus/Avahi socket required)
+    python3 \
+    python3-zeroconf \
+    tini \
     # brlaser: 开源 Brother 激光打印机驱动（支持 DCP-1618W）
     printer-driver-brlaser \
     # SANE 扫描框架
@@ -85,7 +90,9 @@ RUN if [ "$TARGETARCH" = "amd64" ]; then \
 # ---------- CUPS 权限 ----------
 # 允许在容器内不需要认证操作打印机
 RUN usermod -aG lp root \
-  && usermod -aG lpadmin root
+  && usermod -aG lpadmin root \
+  && mkdir -p /opt/print-center/cups-defaults \
+  && cp /etc/cups/cups-files.conf /opt/print-center/cups-defaults/
 
 # ---------- 复制 Node.js 应用 ----------
 WORKDIR /app
@@ -102,11 +109,13 @@ COPY --from=builder /app/dist ./dist
 RUN mkdir -p /app/data/uploads /app/data/scans
 
 # ---------- 入口脚本 ----------
+COPY runtime/ /opt/print-center/
 COPY docker-entrypoint.sh /docker-entrypoint.sh
-RUN chmod +x /docker-entrypoint.sh
+RUN chmod +x /docker-entrypoint.sh /opt/print-center/healthcheck.sh
 
-EXPOSE 3000
-# EXPOSE 631  # 如需暴露 CUPS Web 界面可开启
+EXPOSE 3000 631
+HEALTHCHECK --interval=30s --timeout=10s --start-period=90s --retries=3 CMD /opt/print-center/healthcheck.sh
+ENTRYPOINT ["/usr/bin/tini", "--"]
 
 ARG GIT_SHA=dev
 ENV APP_VERSION=${GIT_SHA}

@@ -1,90 +1,88 @@
 #!/bin/bash
-set -e
+# Run the print/web role. Discovery is a separate, unprivileged host-network
+# process using this same image; no multicast or host D-Bus is mounted here.
+set -Eeuo pipefail
+umask 027
+if (( $# )); then exec "$@"; fi
 
-ARCH=$(uname -m)
-echo "=== Print Center starting (arch: $ARCH) ==="
-
-# ── 1. D-Bus (SANE 依赖) ─────────────────────────────────
-if [ -S /run/dbus/system_bus_socket ]; then
-  echo "[dbus] already running"
-else
-  mkdir -p /run/dbus
-  dbus-daemon --system --fork 2>/dev/null || true
-  echo "[dbus] started"
-fi
-
-# ── 2. 启动 CUPS ────────────────────────────────────────────
-# /etc/cups 已从宿主机挂载（复用旧配置），不覆写 cupsd.conf
-echo "[cups] starting..."
-
-# 确保 cupsd.conf 允许本地应用访问（IPP 走 localhost:631）
-if ! grep -q "Listen.*631" /etc/cups/cupsd.conf 2>/dev/null; then
-  echo "Listen localhost:631" >> /etc/cups/cupsd.conf
-fi
-
-service cups start
-sleep 3
-
-# ── 3. 确认打印机 ─────────────────────────────────────────
 PRINTER_NAME="${PRINTER_NAME:-Brother_DCP-1618W}"
+[[ "$PRINTER_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,126}$ ]] || { echo 'Invalid PRINTER_NAME' >&2; exit 1; }
+export PRINTER_NAME
+# The Node app expects an HTTP URL; CUPS CLI expects host:port or a socket.
+export CUPS_SERVER="${CUPS_SERVER:-http://127.0.0.1:631}"
+CUPS_LOCAL=127.0.0.1:631
+mkdir -p /run/cups /run/print-center /var/spool/cups /var/log/cups /etc/cups/ppd
+chmod 700 /run/print-center
+if [[ ! -e /etc/cups/cups-files.conf ]]; then
+  cp /opt/print-center/cups-defaults/cups-files.conf /etc/cups/cups-files.conf
+fi
+# Keep old cupsd.conf, printers.conf and PPDs on disk. Generated listener/policy
+# lives under /run and is recreated on every start, so old volumes migrate safely.
+cp /opt/print-center/cupsd.conf /run/print-center/cupsd.conf
+/usr/sbin/cupsd -t -c /run/print-center/cupsd.conf -s /etc/cups/cups-files.conf
 
-if lpstat -a 2>/dev/null | grep -q "^${PRINTER_NAME}"; then
-  echo "[cups] printer ${PRINTER_NAME} ready"
+cups_pid=''; app_pid=''
+cleanup() {
+  trap - EXIT TERM INT
+  for pid in "$app_pid" "$cups_pid"; do
+    if [[ -n "$pid" ]]; then kill -TERM "$pid" 2>/dev/null || true; fi
+  done
+  wait 2>/dev/null || true
+}
+trap cleanup EXIT
+trap 'exit 0' TERM INT
+/usr/sbin/cupsd -f -c /run/print-center/cupsd.conf -s /etc/cups/cups-files.conf &
+cups_pid=$!
+ready=false
+for (( n=0; n<60; n++ )); do
+  kill -0 "$cups_pid" 2>/dev/null || { echo '[cups] exited before ready' >&2; exit 1; }
+  if lpstat -h "$CUPS_LOCAL" -r >/dev/null 2>&1; then ready=true; break; fi
+  sleep 0.5
+ done
+$ready || { echo '[cups] scheduler startup timed out' >&2; exit 1; }
+
+if lpstat -h "$CUPS_LOCAL" -p "$PRINTER_NAME" >/dev/null 2>&1; then
+  echo '[cups] preserving existing queue, driver, device URI and defaults'
 else
-  echo "[cups] printer ${PRINTER_NAME} not found, auto-registering..."
-
-  USB_URI=$(lpinfo -v 2>/dev/null | grep -i "brother\|usb" | head -1 | awk '{print $2}' || true)
-  if [ -n "$USB_URI" ]; then
-    PPD=$(lpinfo -m 2>/dev/null | grep -i "brlaser" | head -1 | awk '{print $1}' || true)
-    if [ -n "$PPD" ]; then
-      lpadmin -p "$PRINTER_NAME" -E -v "$USB_URI" -m "$PPD" -o media=A4 2>/dev/null || true
-    else
-      lpadmin -p "$PRINTER_NAME" -E -v "$USB_URI" -o media=A4 2>/dev/null || true
-    fi
-    lpadmin -d "$PRINTER_NAME" 2>/dev/null || true
-    echo "[cups] printer registered"
+  echo '[cups] configured queue not present; checking USB devices'
+  # Do not log device URIs: USB URIs may include device serial numbers.
+  uri="${PRINTER_DEVICE_URI:-}"
+  if [[ -z "$uri" ]]; then
+    uri=$(lpinfo -h "$CUPS_LOCAL" -v 2>/dev/null | awk 'tolower($0) ~ /usb:\/\/brother\// {print $2; exit}' || true)
+  fi
+  model="${PRINTER_DRIVER:-}"
+  if [[ -z "$model" ]]; then
+    model=$(lpinfo -h "$CUPS_LOCAL" -m 2>/dev/null | awk 'tolower($0) ~ /brlaser/ && tolower($0) ~ /dcp-1610/ {print $1; exit}' || true)
+  fi
+  if [[ -n "$uri" && -n "$model" ]]; then
+    lpadmin -h "$CUPS_LOCAL" -p "$PRINTER_NAME" -E -v "$uri" -m "$model" -o media=A4
+    lpadmin -h "$CUPS_LOCAL" -d "$PRINTER_NAME"
+    echo '[cups] created configured queue'
   else
-    echo "[cups] WARNING: no USB printer found"
+    echo '[cups] no usable USB queue/driver; configure a queue before discovery can advertise it' >&2
+  fi
+fi
+if lpstat -h "$CUPS_LOCAL" -p "$PRINTER_NAME" >/dev/null 2>&1; then
+  # Sharing flag only: never reset PPD/device/options or force-enable a user-paused queue.
+  lpadmin -h "$CUPS_LOCAL" -p "$PRINTER_NAME" -o printer-is-shared=true
+fi
+
+# Preserve the existing scanner support; discovery is not a second USB owner.
+if [[ "${SKIP_SCANNER_SETUP:-false}" != true ]]; then
+  if [[ $(uname -m) == x86_64 ]] && command -v brsaneconfig4 >/dev/null; then
+    timeout 15 brsaneconfig4 -a name=DCP-1618W model=DCP-1618W >/dev/null 2>&1 || true
+  elif command -v qemu-x86_64-static >/dev/null; then
+    timeout 15 qemu-x86_64-static /usr/bin/brsaneconfig4 -a name=DCP-1618W model=DCP-1618W >/dev/null 2>&1 || true
   fi
 fi
 
-# ── 4. 扫描仪 ───────────────────────────────────────────────
-if [ "$ARCH" = "x86_64" ]; then
-  # x86: 使用 brscan4 驱动
-  echo "[scan] x86_64 detected, configuring brscan4..."
-  if command -v brsaneconfig4 &>/dev/null; then
-    if ! brsaneconfig4 -q 2>/dev/null | grep -qi "DCP"; then
-      brsaneconfig4 -a name=DCP-1618W model=DCP-1618W 2>/dev/null || true
-      echo "[scan] scanner registered via brscan4"
-    else
-      echo "[scan] scanner already registered"
-    fi
-  else
-    echo "[scan] WARNING: brsaneconfig4 not found"
-  fi
-else
-  # ARM: 通过 QEMU 运行 x86_64 的 brscan4
-  echo "[scan] ARM detected, using QEMU for brscan4..."
-  if command -v qemu-x86_64-static &>/dev/null; then
-    # 注册 brscan4 扫描仪
-    if ! qemu-x86_64-static /usr/bin/brsaneconfig4 -q 2>/dev/null | grep -qi "DCP"; then
-      qemu-x86_64-static /usr/bin/brsaneconfig4 -a name=DCP-1618W model=DCP-1618W 2>/dev/null || true
-      echo "[scan] scanner registered via brscan4 (QEMU)"
-    else
-      echo "[scan] scanner already registered"
-    fi
-    # 验证扫描设备
-    SCANNER=$(qemu-x86_64-static /usr/bin/scanimage -L 2>/dev/null | head -1 || true)
-    if [ -n "$SCANNER" ]; then
-      echo "[scan] scanner found: $SCANNER"
-    else
-      echo "[scan] WARNING: scanner not detected, will retry on first scan request"
-    fi
-  else
-    echo "[scan] WARNING: qemu-user-static not installed, scanning unavailable on ARM"
-  fi
-fi
-
-# ── 5. 启动 Node.js 应用 ────────────────────────────────────
-echo "[app] starting web server..."
-exec node /app/dist/server/index.js
+node /app/dist/server/index.js &
+app_pid=$!
+# PID 1 does not report healthy if either managed foreground service exits.
+set +e
+wait -n "$cups_pid" "$app_pid"
+status=$?
+set -e
+echo '[supervisor] CUPS or Web server exited; stopping the pair for restart' >&2
+(( status != 0 )) || status=1
+exit "$status"

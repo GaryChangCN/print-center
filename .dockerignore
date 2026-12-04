@@ -8,3 +8,10 @@ data
 .git
 .gitignore
 .claude
+private
+cups
+.env.*
+.github
+__pycache__
+**/__pycache__
+*.pyc
