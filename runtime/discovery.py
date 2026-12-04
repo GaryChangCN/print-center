@@ -344,7 +344,11 @@ class Publisher:
         infos = self._service_infos(txt, instance)
         if not self._infos:
             base = self._new_zeroconf()
-            subtype = self._new_zeroconf()
+            try:
+                subtype = self._new_zeroconf()
+            except Exception:
+                base.close()
+                raise
             registered: list[tuple[Any, Any]] = []
             try:
                 base.register_service(infos[0])
@@ -393,6 +397,15 @@ class Publisher:
         finally:
             self._infos = []
             self._published_key = None
+            # Re-advertising after an outage must not leak the old listeners.
+            for attribute in ('_sub_zeroconf', '_zeroconf'):
+                client = getattr(self, attribute, None)
+                if client is not None:
+                    try:
+                        client.close()
+                    except Exception:
+                        pass
+                    setattr(self, attribute, None)
 
     # -- one poll ----------------------------------------------------------
     def poll_once(self) -> dict[str, Any]:
@@ -419,6 +432,7 @@ class Publisher:
         except DiscoveryFatal:
             raise
         except Exception as error:  # transient zeroconf failure: retry next poll
+            self._withdraw()
             return {'ok': False, 'published': False, 'state': 'publish-failed', 'reason': type(error).__name__}
         return {'ok': True, 'published': True, 'state': attributes.state or 'idle', 'reason': None, 'txt': txt}
 
