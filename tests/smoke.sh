@@ -156,7 +156,10 @@ curl -fsS --max-time 10 "http://127.0.0.1:${WEB_PORT}/api/status" >/dev/null \
   || fail "web /api/status not reachable"
 
 log "testing Web page selection against a local IPP capture server (no printer)"
-docker exec -e PRINT_SELECTION_TEST_ONLY=1 "$MAIN" node --test /app/tests/print-selection.integration.cjs
+# node:test also runs when invoked as a normal main script. Avoid the Node22
+# subprocess reporter IPC path, which can corrupt mixed Unicode application logs;
+# all assertions and the nonzero-on-failure test harness remain enabled.
+docker exec -e PRINT_SELECTION_TEST_ONLY=1 "$MAIN" node /app/tests/print-selection.integration.cjs
 
 log "restarting main container to prove queue persistence"
 docker restart "$MAIN" >/dev/null
