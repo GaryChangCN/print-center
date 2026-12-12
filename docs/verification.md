@@ -1,6 +1,21 @@
-# 原生打印修复：验证记录
+# Print Center 验证记录
 
-## 发布结果
+## 网页指定页码修复（当前发布）
+
+- 成功工作流：[48979266694](https://github.com/GaryChangCN/print-center/actions/runs/48979266694)
+- 镜像源码提交：`f494d0dd9d31ed65315f6c06491dc36b60cd9460`，短版本 `f494d0d`。
+- AMD64/ARM64均通过22项页码/真实PDF提取单元测试、15项真实路由与IPP捕获集成测试（含父测试）、原有57项发现单测及完整CUPS/AirPrint生命周期烟测。
+- 集成测试覆盖单页、区间、多段重复、原始页码奇偶交集、全部页、历史重打、multipart上传、非法输入不排队。捕获实际提交的PDF，逐页尺寸核对源页身份，不只检查参数文字。
+- Print-Job仅发送到测试进程自己监听的loopback捕获服务器，不连接真实打印机；真实CUPS只做能力查询/Validate-Job。
+- NAS国内代理`latest`返回的manifest已核验与官方发布完全一致，包含两平台：
+
+```text
+ghcr.io/garychangcn/print-center@sha256:bbe390d5cee2a489e0b39c74d411e603bf482f71a0e0c7d6020c51cd8af0c0eb
+```
+
+这次不需要修改Compose；更新镜像、重建项目并刷新网页即可。生产NAS未被本轮自动重启或发起打印。详见[页码修复说明](page-selection.md)。
+
+## 原生打印发现修复发布（历史记录）
 
 - 通过的工作流：[48947510196](https://github.com/GaryChangCN/print-center/actions/runs/48947510196)
 - 镜像源码提交：`8e2883d79d9e402ea0a7c8d005a74c20c03cdff0`
