@@ -90,7 +90,7 @@ MAIN_IP="$(docker inspect -f "{{(index .NetworkSettings.Networks \"$NET\").IPAdd
 [[ -n "$MAIN_IP" ]] || fail "could not resolve main container IP"
 
 log "locating brlaser 1610 PPD"
-PPD="$(docker exec "$MAIN" sh -c "lpinfo -h 127.0.0.1:631 -m 2>/dev/null | grep -i brlaser | grep -i 1610 | head -n1 | awk '{print \$1}'" || true)"
+PPD="$(docker exec "$MAIN" sh -c "lpinfo -h 127.0.0.1:631 -m 2>/dev/null | grep -i brlaser | grep -iE 'DCP-(1600|1610)' | head -n1 | awk '{print \$1}'" || true)"
 if [[ -z "$PPD" ]]; then
   docker exec "$MAIN" sh -c 'lpinfo -h 127.0.0.1:631 -m 2>/dev/null | head -n 20' >&2 || true
   fail "no brlaser 1610 PPD available in image"
