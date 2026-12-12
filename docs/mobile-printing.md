@@ -14,7 +14,7 @@
 
 ## 一次迁移
 
-1. 在NAS停止修改配置前，备份现有Compose以及 `cups`、`data` 目录。只读备份不要删除/移动原目录。`cups/printers.conf`可能含设备/认证信息，备份不要上传GitHub。
+1. 先让正在处理/排队的打印和扫描任务结束，再备份现有Compose以及 `cups`、`data` 目录。这里保留的是打印机队列配置、驱动与应用数据；旧部署没有持久化 `/var/spool/cups`，不能承诺未完成作业跨容器重建保留。只读备份不要删除/移动原目录。`cups/printers.conf`可能含设备/认证信息，备份不要上传GitHub。
 2. 使用仓库 [docker-compose.yml](../docker-compose.yml)，本地环境变量至少设置：
    ```dotenv
    NAS_LAN_IP=192.0.2.10

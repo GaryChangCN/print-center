@@ -6,6 +6,8 @@
 
 支持 PWA，可添加到手机桌面当 App 使用。响应式设计，手机和电脑端均有良好体验。
 
+原生打印修复已通过双架构实际验收：[构建结果](https://github.com/GaryChangCN/print-center/actions/runs/48947510196) · [测试记录](docs/verification.md) · [手机打印部署与回滚](docs/mobile-printing.md)。旧部署需要同步一次完整 Compose，不能只更新镜像。
+
 ## 功能特性
 
 **打印**
@@ -170,7 +172,9 @@ docker compose pull && docker compose up -d
 ```bash
 git clone https://github.com/GaryChangCN/print-center.git
 cd print-center
-docker compose up -d --build
+# 先按上文配置 .env 的 NAS_LAN_IP 与持久目录
+docker build -t print-center:local .
+PRINT_CENTER_IMAGE=print-center:local docker compose up -d
 ```
 
 ### 已有 CUPS 配置迁移
