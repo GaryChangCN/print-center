@@ -19,7 +19,11 @@ fi
 # Keep old cupsd.conf, printers.conf and PPDs on disk. Generated listener/policy
 # lives under /run and is recreated on every start, so old volumes migrate safely.
 cp /opt/print-center/cupsd.conf /run/print-center/cupsd.conf
-/usr/sbin/cupsd -t -c /run/print-center/cupsd.conf -s /etc/cups/cups-files.conf
+# -c in /run changes CUPS' inferred ServerRoot. Pin it explicitly so queues
+# and PPDs still come from the persistent /etc/cups volume after restart.
+sed '/^[[:space:]]*ServerRoot[[:space:]]/d' /etc/cups/cups-files.conf > /run/print-center/cups-files.conf
+printf '\nServerRoot /etc/cups\n' >> /run/print-center/cups-files.conf
+/usr/sbin/cupsd -t -c /run/print-center/cupsd.conf -s /run/print-center/cups-files.conf
 
 cups_pid=''; app_pid=''
 cleanup() {
@@ -31,7 +35,7 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 0' TERM INT
-/usr/sbin/cupsd -f -c /run/print-center/cupsd.conf -s /etc/cups/cups-files.conf &
+/usr/sbin/cupsd -f -c /run/print-center/cupsd.conf -s /run/print-center/cups-files.conf &
 cups_pid=$!
 ready=false
 for (( n=0; n<60; n++ )); do
