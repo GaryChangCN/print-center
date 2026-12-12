@@ -4,6 +4,7 @@ import { getDb } from '../db'
 import { deleteFile, getFileInfo } from '../services/file-store'
 import { mockSubmitPrint } from '../services/mock/mock-cups'
 import { submitPrintJob } from '../services/cups'
+import { PageSelectionError } from '../../shared/page-selection'
 
 const app = new Hono()
 
@@ -99,7 +100,7 @@ app.post('/reprint/:id', async (c) => {
     const result = await submitPrintJob(fileId, printOptions)
     return c.json(result)
   } catch (err) {
-    return c.json({ error: err instanceof Error ? err.message : '重新打印失败' }, 500)
+    return c.json({ error: err instanceof Error ? err.message : '重新打印失败' }, err instanceof PageSelectionError ? 400 : 500)
   }
 })
 

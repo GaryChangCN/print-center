@@ -5,6 +5,7 @@ import { getFileInfo, getFilePath, saveUploadedFile } from '../services/file-sto
 import { mockSubmitPrint, mockGetPrintStatus } from '../services/mock/mock-cups'
 import { submitPrintJob } from '../services/cups'
 import { convertToPdf, needsConversion } from '../services/converter'
+import { PageSelectionError, validatePageSelection } from '../../shared/page-selection'
 
 const app = new Hono()
 
@@ -16,6 +17,11 @@ app.post('/submit', async (c) => {
   if (!fileId) return c.json({ error: '请先上传文件' }, 400)
   const fileInfo = getFileInfo(fileId)
   if (!fileInfo) return c.json({ error: '文件不存在' }, 404)
+  try {
+    validatePageSelection(pageRange, pageFilter)
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : '页码选择无效' }, 400)
+  }
 
   // 如果是 Office 文档，先转换为 PDF
   let actualFileId = fileId
@@ -46,7 +52,7 @@ app.post('/submit', async (c) => {
     const result = await submitPrintJob(actualFileId, { copies, paperSize, orientation, pageRange, duplex, nup, colorMode, pageFilter, mimeType: overrideMimeType })
     return c.json(result)
   } catch (err) {
-    return c.json({ error: err instanceof Error ? err.message : '打印失败' }, 500)
+    return c.json({ error: err instanceof Error ? err.message : '打印失败' }, err instanceof PageSelectionError ? 400 : 500)
   }
 })
 
@@ -91,6 +97,11 @@ app.post('/upload', async (c) => {
   const nup = Number(body['nup']) || 1
   const colorMode = (body['colorMode'] as string) || 'color'
   const pageFilter = (body['pageFilter'] as string) || 'all'
+  try {
+    validatePageSelection(pageRange, pageFilter)
+  } catch (err) {
+    return c.json({ error: err instanceof Error ? err.message : '页码选择无效' }, 400)
+  }
 
   // 如果是 Office 文档，先转换为 PDF
   let actualStored = stored
@@ -119,7 +130,7 @@ app.post('/upload', async (c) => {
     const result = await submitPrintJob(actualStored.id, { copies, paperSize, orientation, pageRange, duplex, nup, colorMode, pageFilter, mimeType: overrideMimeType })
     return c.json({ ...result, fileId: actualStored.id, fileName: actualStored.originalName })
   } catch (err) {
-    return c.json({ error: err instanceof Error ? err.message : '打印失败' }, 500)
+    return c.json({ error: err instanceof Error ? err.message : '打印失败' }, err instanceof PageSelectionError ? 400 : 500)
   }
 })
 

@@ -13,7 +13,7 @@ COPY package*.json ./
 RUN npm ci --registry=https://registry.npmmirror.com
 
 COPY . .
-RUN npm run build
+RUN npm run build && npm test
 
 # ── 生产阶段：最终镜像 ──────────────────────────────────────
 FROM debian:bookworm-slim AS production

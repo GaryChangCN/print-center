@@ -11,6 +11,7 @@
     "build:client": "vite build",
     "build:server": "tsc -p tsconfig.server.json",
     "build": "npm run build:client && npm run build:server",
+    "test": "tsc -p tsconfig.server.json && node --test tests/*.test.cjs",
     "start": "node dist/server/index.js",
     "docker:build": "docker build -t print-center .",
     "lint": "eslint src/",

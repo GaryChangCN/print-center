@@ -6,6 +6,7 @@ import { getDb } from '../db'
 import { v4 as uuid } from 'uuid'
 import { getFilePath } from './file-store'
 import { acquireUSBLock, releaseUSBLock } from './usb-lock'
+import { preparePrintDocument } from './print-document'
 
 export interface PrintJobOptions {
   copies?: number
@@ -29,6 +30,12 @@ export async function submitPrintJob(
   if (!filePath) throw new Error('文件不存在')
   if (!fs.existsSync(filePath)) throw new Error('文件不存在于磁盘')
 
+  // Validate and select before inserting a job or contacting CUPS. A bad or
+  // empty selection must fail rather than accidentally printing everything.
+  const document = await preparePrintDocument(
+    fs.readFileSync(filePath), options.mimeType || detectMimeType(filePath),
+    options.pageRange, options.pageFilter,
+  )
   const jobId = uuid()
 
   db.prepare(
@@ -39,19 +46,20 @@ export async function submitPrintJob(
     options.copies ?? 1,
     options.paperSize ?? 'A4',
     options.orientation ?? 'portrait',
-    options.pageRange ?? null,
+    document.resolvedPageRange,
     options.duplex ?? 'off',
   )
 
   // 异步提交（不阻塞 HTTP 响应）
-  submitViaIPP(jobId, filePath, options, db)
+  submitViaIPP(jobId, document.data, document.mimeType, options, db)
 
   return { jobId, cupsJobId: null }
 }
 
 async function submitViaIPP(
   jobId: string,
-  filePath: string,
+  fileBuffer: Buffer,
+  mimeType: string,
   options: PrintJobOptions,
   db: ReturnType<typeof getDb>
 ) {
@@ -65,8 +73,6 @@ async function submitViaIPP(
       `UPDATE print_jobs SET status = 'printing', updated_at = datetime('now') WHERE id = ?`
     ).run(jobId)
 
-    const fileBuffer = fs.readFileSync(filePath)
-    const mimeType = options.mimeType || detectMimeType(filePath)
     const printerUri = `${config.cupsServer}/printers/${config.printerName}`
 
     // 手动构建 IPP Print-Job 请求
@@ -188,8 +194,9 @@ function buildPrintJobRequest(
     writeAttribute(parts, VALUE_KEYWORD, 'print-color-mode', strVal('color'))
   }
 
-  // 奇偶页筛选 (page-ranges 由服务端过滤，IPP 不直接支持 odd/even)
-  // pageFilter 在 print route 层处理，这里不需要额外 IPP 属性
+  // preparePrintDocument already extracted source pageRange/pageFilter.
+  // Do not send a second page-ranges/page-set filter for the shortened PDF:
+  // selecting source page 5 now produces a one-page document, not page 5.
 
   // 结束标记
   parts.push(Buffer.from([TAG_END]))

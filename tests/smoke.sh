@@ -78,6 +78,7 @@ log "starting main container"
 docker run -d --name "$MAIN" --network "$NET" --network-alias cups \
   -p "127.0.0.1:${WEB_PORT}:3000" -p "127.0.0.1:${IPP_PORT}:631" \
   --tmpfs /app/data --tmpfs /run/print-center \
+  --mount "type=bind,src=$SCRIPT_DIR,dst=/app/tests,readonly" \
   -e PRINTER_NAME="$QUEUE" \
   -e SKIP_SCANNER_SETUP=true \
   -e MOCK_MODE=false \
@@ -153,6 +154,9 @@ curl -fsS --max-time 10 "http://127.0.0.1:${WEB_PORT}/api/version" >/dev/null \
   || fail "web /api/version not reachable"
 curl -fsS --max-time 10 "http://127.0.0.1:${WEB_PORT}/api/status" >/dev/null \
   || fail "web /api/status not reachable"
+
+log "testing Web page selection against a local IPP capture server (no printer)"
+docker exec -e PRINT_SELECTION_TEST_ONLY=1 "$MAIN" node --test /app/tests/print-selection.integration.cjs
 
 log "restarting main container to prove queue persistence"
 docker restart "$MAIN" >/dev/null

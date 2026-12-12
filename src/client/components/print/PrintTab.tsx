@@ -10,6 +10,7 @@ import type { PrintOptions as PrintOptionsType } from '../../lib/types'
 import { uploadFile, submitPrint, getPrintStatus } from '../../lib/api'
 import { PdfPreview } from '../shared/PdfPreview'
 import { ImagePreview } from '../shared/ImagePreview'
+import { selectPageIndices, validatePageSelection } from '../../../shared/page-selection'
 
 interface FileJobStatus {
   fileName: string
@@ -21,7 +22,11 @@ interface FileJobStatus {
 export function PrintTab() {
   const [files, setFiles] = useState<File[]>([])
   const [previewIndex, setPreviewIndex] = useState(0)
-  const [totalPages, setTotalPages] = useState(0)
+  const [pageCounts, setPageCounts] = useState<{
+    files: File[]
+    counts: Array<number | null>
+    counting: boolean
+  }>({ files: [], counts: [], counting: false })
   const [options, setOptions] = useState<PrintOptionsType>({
     copies: 1,
     paperSize: 'A4',
@@ -36,41 +41,73 @@ export function PrintTab() {
   const [loading, setLoading] = useState(false)
   const [fileStatuses, setFileStatuses] = useState<FileJobStatus[]>([])
 
-  // 计算所有文件的总页数（用于用纸预估）
+  // 页码范围针对每个文件的原始页码；Office/读取失败不能按1页误拦。
   useEffect(() => {
     let cancelled = false
-    let total = 0
+    const counts: Array<number | null> = files.map(file => file.type.startsWith('image/') ? 1 : null)
+    const tasks = new Set<pdfjsLib.PDFDocumentLoadingTask>()
+    const urls = new Set<string>()
+    const hasPdf = files.some(file => file.type === 'application/pdf')
+    setPageCounts({ files, counts: [...counts], counting: hasPdf })
 
     const countPages = async () => {
-      for (const file of files) {
-        if (file.type === 'application/pdf') {
-          try {
-            const url = URL.createObjectURL(file)
-            const doc = await pdfjsLib.getDocument(url).promise
-            total += doc.numPages
-            doc.destroy()
-            URL.revokeObjectURL(url)
-          } catch {
-            total += 1
-          }
-        } else if (file.type.startsWith('image/')) {
-          total += 1
-        } else {
-          // Office 文件按 1 页估算
-          total += 1
+      for (let index = 0; index < files.length; index++) {
+        if (cancelled) break
+        const file = files[index]
+        if (file.type !== 'application/pdf') continue
+        let url: string | undefined
+        let task: pdfjsLib.PDFDocumentLoadingTask | undefined
+        try {
+          url = URL.createObjectURL(file)
+          urls.add(url)
+          task = pdfjsLib.getDocument(url)
+          tasks.add(task)
+          const doc = await task.promise
+          if (!cancelled) counts[index] = doc.numPages
+        } catch {
+          counts[index] = null
+        } finally {
+          if (task && tasks.delete(task)) await task.destroy().catch(() => undefined)
+          if (url && urls.delete(url)) URL.revokeObjectURL(url)
         }
       }
-      if (!cancelled) setTotalPages(total)
+      if (!cancelled) setPageCounts({ files, counts, counting: false })
     }
 
-    if (files.length > 0) {
-      countPages()
-    } else {
-      setTotalPages(0)
+    void countPages()
+    return () => {
+      cancelled = true
+      for (const task of tasks) {
+        tasks.delete(task)
+        void task.destroy().catch(() => undefined)
+      }
+      for (const url of urls) URL.revokeObjectURL(url)
+      urls.clear()
     }
-
-    return () => { cancelled = true }
   }, [files])
+
+  // Bind metadata to this exact file list so reorder/removal never reuses a
+  // previous document's count while its new asynchronous count is pending.
+  const countingPages = files.some(file => file.type === 'application/pdf') &&
+    (pageCounts.files !== files || pageCounts.counting)
+  let selectionError: string | null = null
+  let selectedPageCounts: Array<number | null> = []
+  try {
+    validatePageSelection(options.pageRange, options.pageFilter)
+    selectedPageCounts = files.map((file, index) => {
+      const total = pageCounts.files === files
+        ? pageCounts.counts[index] ?? null
+        : file.type.startsWith('image/') ? 1 : null
+      if (total === null) return null
+      try {
+        return selectPageIndices(options.pageRange, options.pageFilter, total).length
+      } catch (error) {
+        throw new Error(`${file.name}（共 ${total} 页）：${error instanceof Error ? error.message : '页码选择无效'}`)
+      }
+    })
+  } catch (error) {
+    selectionError = `页码设置有误：${error instanceof Error ? error.message : '请检查页码范围与奇偶筛选'}`
+  }
 
   // 切换文件时修正索引
   useEffect(() => {
@@ -103,6 +140,14 @@ export function PrintTab() {
   const handlePrint = async () => {
     if (files.length === 0) {
       toast.error('请先选择文件')
+      return
+    }
+    if (selectionError) {
+      toast.error(selectionError)
+      return
+    }
+    if (countingPages) {
+      toast.error('正在读取 PDF 页数，请稍后打印')
       return
     }
 
@@ -259,7 +304,12 @@ export function PrintTab() {
               </div>
             )}
 
-            {/* 预览区域 */}
+            {/* 预览组件展示原文档，不把它误标为实际选页后的打印预览。 */}
+            {previewFile && canPreview && (
+              <p className="text-xs text-ink-400">
+                原文档预览；不代表页码范围和奇偶筛选后的打印结果。实际打印按原始页码取交集。
+              </p>
+            )}
             {previewFile?.type === 'application/pdf' && (
               <PdfPreview file={previewFile} options={options} />
             )}
@@ -275,12 +325,19 @@ export function PrintTab() {
 
           {/* 右栏：打印选项 + 按钮 */}
           <div className="space-y-4 mt-4 lg:mt-0">
-            <PrintOptions options={options} onChange={setOptions} totalPages={totalPages} />
+            <PrintOptions
+              options={options}
+              onChange={setOptions}
+              selectedPageCounts={selectedPageCounts}
+              selectionError={selectionError}
+              countingPages={countingPages}
+            />
 
             <button
               className="btn-primary w-full"
               onClick={handlePrint}
-              disabled={loading}
+              disabled={loading || Boolean(selectionError) || countingPages}
+              aria-describedby={selectionError ? 'print-page-selection-error' : undefined}
             >
               <Send className="w-4 h-4" />
               {loading
@@ -288,6 +345,7 @@ export function PrintTab() {
                 : currentStage === 'submitting' ? '提交中...'
                 : currentStage === 'printing' ? '打印中...'
                 : '处理中...'
+                : countingPages ? '正在读取页数...'
                 : files.length > 1
                   ? `开始打印 (${files.length} 个文件)`
                   : '开始打印'}

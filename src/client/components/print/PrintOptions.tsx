@@ -9,46 +9,42 @@ import {
   PAGE_FILTER_OPTIONS,
 } from '../../lib/constants'
 
+/** Each file is submitted as a separate job, so round per document, not per batch.
+ * Counts are already selected using original page numbers by the shared helper.
+ * Unknown counts cannot be replaced with a one-page guess.
+ */
+export function estimateSelectedSheets(
+  pageCounts: ReadonlyArray<number | null>,
+  options: Pick<PrintOptionsType, 'nup' | 'duplex' | 'copies'>,
+): number | null {
+  if (pageCounts.length === 0 || pageCounts.some(count => count === null || !Number.isInteger(count) || count < 1)) return null
+  if (![1, 2, 4].includes(options.nup) || !Number.isInteger(options.copies) || options.copies < 1) return null
+  return pageCounts.reduce<number>((total, count) => {
+    const printedSides = Math.ceil(count! / options.nup)
+    const sheets = options.duplex === 'off' ? printedSides : Math.ceil(printedSides / 2)
+    return total + sheets * options.copies
+  }, 0)
+}
+
 export function PrintOptions({
   options,
   onChange,
-  totalPages,
+  selectedPageCounts,
+  selectionError,
+  countingPages,
 }: {
   options: PrintOptionsType
   onChange: (opts: PrintOptionsType) => void
-  totalPages?: number
+  selectedPageCounts: ReadonlyArray<number | null>
+  selectionError: string | null
+  countingPages: boolean
 }) {
   const update = <K extends keyof PrintOptionsType>(key: K, value: PrintOptionsType[K]) => {
     onChange({ ...options, [key]: value })
   }
 
-  // 用纸预估
-  const estimateSheets = () => {
-    if (!totalPages || totalPages === 0) return null
-
-    // 页码筛选后的页数
-    let pages = totalPages
-    if (options.pageRange) {
-      pages = parsePageRange(options.pageRange, totalPages)
-    }
-    if (options.pageFilter === 'odd') {
-      pages = Math.ceil(pages / 2)
-    } else if (options.pageFilter === 'even') {
-      pages = Math.floor(pages / 2)
-    }
-
-    // N-up 合并
-    const sheetsPerCopy = Math.ceil(pages / options.nup)
-
-    // 双面
-    const physicalSheets = options.duplex !== 'off'
-      ? Math.ceil(sheetsPerCopy / 2)
-      : sheetsPerCopy
-
-    return physicalSheets * options.copies
-  }
-
-  const sheets = estimateSheets()
+  const sheets = selectionError ? null : estimateSelectedSheets(selectedPageCounts, options)
+  const hasUnknownPageCount = selectedPageCounts.some(count => count === null)
 
   return (
     <div className="card space-y-4">
@@ -149,13 +145,24 @@ export function PrintOptions({
 
       {/* 页码范围 */}
       <div>
-        <label className="label">页码范围</label>
+        <label className="label" htmlFor="print-page-range">页码范围</label>
         <input
+          id="print-page-range"
           className="input"
           placeholder="全部页（或输入如 1-3,5）"
           value={options.pageRange}
+          aria-invalid={Boolean(selectionError)}
+          aria-describedby={`print-page-selection-help${selectionError ? ' print-page-selection-error' : ''}`}
           onChange={(e) => update('pageRange', e.target.value)}
         />
+        <p id="print-page-selection-help" className="text-xs text-ink-400 mt-1">
+          页码范围和奇偶筛选对每个文件分别生效，按原始页码取交集；不是所有文件合计后的页码。留空表示不限制页码范围。
+        </p>
+        {selectionError && (
+          <p id="print-page-selection-error" role="alert" className="text-xs text-red-600 mt-1">
+            {selectionError}
+          </p>
+        )}
       </div>
 
       {/* 奇偶页 */}
@@ -194,6 +201,15 @@ export function PrintOptions({
       </div>
       </div>
 
+      {countingPages && (
+        <p className="text-xs text-ink-400" role="status">正在读取 PDF 页数，完成后即可校验页码并打印。</p>
+      )}
+      {!countingPages && hasUnknownPageCount && !selectionError && (
+        <p className="text-xs text-amber-600">
+          部分文件页数暂未知（例如 Office 文件），暂不估算总用纸；服务端转换后会按每个文件的真实页数校验，范围无效不会改为打印全部。
+        </p>
+      )}
+
       {/* 用纸预估 */}
       {sheets !== null && sheets > 0 && (
         <div className="flex items-center gap-2 px-3 py-2 bg-blue-50 dark:bg-blue-950/30 rounded-lg text-sm text-blue-700 dark:text-blue-300">
@@ -206,24 +222,4 @@ export function PrintOptions({
       )}
     </div>
   )
-}
-
-/** 解析页码范围字符串，返回实际页数 */
-function parsePageRange(range: string, total: number): number {
-  const pages = new Set<number>()
-  const parts = range.split(',').map((s) => s.trim()).filter(Boolean)
-
-  for (const part of parts) {
-    const match = part.match(/^(\d+)\s*-\s*(\d+)$/)
-    if (match) {
-      const start = Math.max(1, parseInt(match[1], 10))
-      const end = Math.min(total, parseInt(match[2], 10))
-      for (let i = start; i <= end; i++) pages.add(i)
-    } else {
-      const n = parseInt(part, 10)
-      if (n >= 1 && n <= total) pages.add(n)
-    }
-  }
-
-  return pages.size || total
 }
